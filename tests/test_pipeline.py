@@ -116,7 +116,12 @@ def test_extract_resume_text_from_txt(tmp_path):
 
 def test_mcp_server_tools_return_valid_json():
     import json
-    from app.mcp_server import compare_candidates, list_interviews, list_job_descriptions
+    from app.mcp_server import (
+        compare_candidates,
+        get_app_settings,
+        list_interviews,
+        list_job_descriptions,
+    )
 
     jds = json.loads(list_job_descriptions())
     assert "jds" in jds
@@ -124,3 +129,6 @@ def test_mcp_server_tools_return_valid_json():
     assert "interviews" in interviews
     board = json.loads(compare_candidates())
     assert "leaderboard" in board
+    cfg = json.loads(get_app_settings())
+    assert "gemini_model" in cfg
+    assert "bot_background_mode" in cfg
