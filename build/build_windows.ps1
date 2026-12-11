@@ -41,6 +41,7 @@ Write-Host "4/5 Packaging standalone Windows Desktop App with PyInstaller..." -F
     --collect-all "docx" `
     --collect-all "pystray" `
     --collect-all "PIL" `
+    --collect-all "mcp" `
     --hidden-import "uvicorn.logging" `
     --hidden-import "uvicorn.loops" `
     --hidden-import "uvicorn.loops.auto" `

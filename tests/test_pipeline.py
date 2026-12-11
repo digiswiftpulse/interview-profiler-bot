@@ -112,3 +112,15 @@ def test_extract_resume_text_from_txt(tmp_path):
     text = extract_resume_text(str(cv))
     assert "Ali Khan" in text
     assert "FastAPI" in text
+
+
+def test_mcp_server_tools_return_valid_json():
+    import json
+    from app.mcp_server import compare_candidates, list_interviews, list_job_descriptions
+
+    jds = json.loads(list_job_descriptions())
+    assert "jds" in jds
+    interviews = json.loads(list_interviews())
+    assert "interviews" in interviews
+    board = json.loads(compare_candidates())
+    assert "leaderboard" in board

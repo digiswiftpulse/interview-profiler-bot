@@ -72,3 +72,17 @@ Push this repo to GitHub and trigger the **Build Self-Contained Windows & macOS 
      [Notify: hiring-lead@company.com]
      ```
    - The app automatically joins 1 minute before the call, records silently, leaves when the call ends, profiles the Urdu interview against the JD, and emails the scorecard!
+
+---
+
+## Connect to Claude Desktop / Claude Code (MCP)
+
+AI Interview Profiler includes a built-in **MCP Server** (`--mcp` mode) exposing 7 tools to Claude:
+- `list_interviews`, `get_candidate_profile`, `get_interview_transcript`
+- `compare_candidates`, `search_transcripts`
+- `list_job_descriptions`, `save_job_description`
+
+**Setup (1 click):**
+1. Open the desktop app → **Settings & Connections** tab.
+2. Click **1-Click Connect Claude Desktop** (automatically writes `interview-profiler` into `claude_desktop_config.json` on Windows or macOS), then restart Claude Desktop.
+3. For **Claude Code** or other MCP clients, click **Copy MCP JSON** from the same card.

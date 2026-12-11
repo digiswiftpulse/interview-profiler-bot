@@ -75,6 +75,12 @@ def _create_tray_icon_image():
 
 
 def main() -> None:
+    if "--mcp" in sys.argv:
+        from app.mcp_server import run_mcp_server
+
+        run_mcp_server()
+        return
+
     settings.ensure_directories()
 
     server_thread = threading.Thread(target=_start_server, daemon=True)

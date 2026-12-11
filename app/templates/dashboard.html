@@ -184,7 +184,7 @@
 <body>
   <header>
     <div>
-      <h1>AI Interview Profiler <span style="font-size:12px; font-weight:500; color:#94a3b8;">v1.1</span></h1>
+      <h1>AI Interview Profiler <span style="font-size:12px; font-weight:500; color:#94a3b8;">v1.2</span></h1>
       <div class="subtitle">Self-Hosted Urdu/English Google Meet Recorder, CV Cross-Checker &amp; JD Fit Scorer</div>
     </div>
     <div class="status-pills">
@@ -533,6 +533,19 @@
               Status: <strong>{% if meet_signed_in %}Signed In{% else %}Using Guest Mode{% endif %}</strong>
             </div>
           </div>
+
+          <div style="margin-top:20px; padding-top:16px; border-top:1px solid var(--border);">
+            <h2 style="margin:0 0 8px;">Connect to Claude Desktop / Claude Code (MCP)</h2>
+            <p class="help-text">
+              Chat directly with Claude to compare candidates, search Urdu transcripts, inspect CV discrepancies, and manage JDs.
+            </p>
+            <button type="button" class="btn" onclick="connectClaudeMcp()">1-Click Connect Claude Desktop</button>
+            <button type="button" class="btn secondary" onclick="copyMcpConfig()">Copy MCP JSON</button>
+            <div class="help-text" style="margin-top:6px;">
+              Status: <strong>{% if claude_mcp_connected %}Connected (restart Claude Desktop to activate){% else %}Not connected yet{% endif %}</strong>
+            </div>
+            <pre id="mcpConfigSnippet" style="margin-top:10px; padding:10px; background:#0f172a; color:#e2e8f0; border-radius:6px; font-size:11px; overflow-x:auto;">{{ claude_mcp_snippet }}</pre>
+          </div>
         </div>
       </div>
     </section>
@@ -668,6 +681,23 @@
       const res = await fetch('/api/email/test', { method: 'POST' });
       if (res.ok) showToast('Test email sent! Check your inbox.');
       else { const err = await res.json(); showToast('Error: ' + err.detail); }
+    }
+
+    async function connectClaudeMcp() {
+      const res = await fetch('/api/claude/connect-mcp', { method: 'POST' });
+      if (res.ok) {
+        showToast('Connected! Restart Claude Desktop to use AI Interview Profiler tools.');
+        setTimeout(() => location.reload(), 1000);
+      } else {
+        const err = await res.json();
+        showToast('Error: ' + err.detail);
+      }
+    }
+
+    async function copyMcpConfig() {
+      const text = document.getElementById('mcpConfigSnippet').textContent;
+      await navigator.clipboard.writeText(text);
+      showToast('MCP config copied to clipboard!');
     }
 
     // Live auto-refresh every 5s whenever any job is actively processing

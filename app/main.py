@@ -1,8 +1,12 @@
 import asyncio
 import csv
 import io
+import json
 import logging
+import os
+import platform
 import shutil
+import sys
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -143,6 +147,40 @@ class SettingsPayload(BaseModel):
     report_language: Optional[str] = None
 
 
+def _get_claude_desktop_config_path() -> Path:
+    system = platform.system().lower()
+    if system == "windows":
+        appdata = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+        return Path(appdata) / "Claude" / "claude_desktop_config.json"
+    if system == "darwin":
+        return Path.home() / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json"
+    return Path.home() / ".config" / "Claude" / "claude_desktop_config.json"
+
+
+def _build_mcp_server_entry() -> Dict[str, Any]:
+    if getattr(sys, "frozen", False):
+        return {
+            "command": str(Path(sys.executable).resolve()),
+            "args": ["--mcp"],
+        }
+    desktop_script = str((Path(__file__).resolve().parent.parent / "desktop.py").resolve())
+    return {
+        "command": str(Path(sys.executable).resolve()),
+        "args": [desktop_script, "--mcp"],
+    }
+
+
+def _is_claude_mcp_connected() -> bool:
+    cfg_path = _get_claude_desktop_config_path()
+    if not cfg_path.exists():
+        return False
+    try:
+        data = json.loads(cfg_path.read_text(encoding="utf-8"))
+        return "interview-profiler" in data.get("mcpServers", {})
+    except Exception:
+        return False
+
+
 @app.get("/", response_class=HTMLResponse)
 async def dashboard(request: Request):
     jobs = storage.list_jobs(limit=100)
@@ -155,6 +193,11 @@ async def dashboard(request: Request):
     calendar_connected = Path(settings.google_token_file).exists()
     calendar_creds_uploaded = Path(settings.google_credentials_file).exists()
     meet_signed_in = Path(settings.meet_storage_state_file).exists()
+    claude_mcp_connected = _is_claude_mcp_connected()
+    claude_mcp_snippet = json.dumps(
+        {"mcpServers": {"interview-profiler": _build_mcp_server_entry()}},
+        indent=2,
+    )
     return templates.TemplateResponse(
         request=request,
         name="dashboard.html",
@@ -166,6 +209,8 @@ async def dashboard(request: Request):
             "calendar_connected": calendar_connected,
             "calendar_creds_uploaded": calendar_creds_uploaded,
             "meet_signed_in": meet_signed_in,
+            "claude_mcp_connected": claude_mcp_connected,
+            "claude_mcp_snippet": claude_mcp_snippet,
         },
     )
 
@@ -510,3 +555,30 @@ async def send_test_email():
             detail="SMTP credentials or recipients are missing. Save your email settings first.",
         )
     return {"status": "sent"}
+
+
+@app.get("/api/claude/mcp-config")
+async def get_claude_mcp_config():
+    return {
+        "connected": _is_claude_mcp_connected(),
+        "config_path": str(_get_claude_desktop_config_path()),
+        "mcp_entry": {"mcpServers": {"interview-profiler": _build_mcp_server_entry()}},
+    }
+
+
+@app.post("/api/claude/connect-mcp")
+async def connect_claude_desktop_mcp():
+    cfg_path = _get_claude_desktop_config_path()
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    data: Dict[str, Any] = {}
+    if cfg_path.exists():
+        try:
+            data = json.loads(cfg_path.read_text(encoding="utf-8"))
+        except Exception:
+            data = {}
+    if "mcpServers" not in data or not isinstance(data["mcpServers"], dict):
+        data["mcpServers"] = {}
+    data["mcpServers"]["interview-profiler"] = _build_mcp_server_entry()
+    cfg_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    logger.info("Registered interview-profiler MCP server in %s", cfg_path)
+    return {"status": "connected", "config_path": str(cfg_path)}

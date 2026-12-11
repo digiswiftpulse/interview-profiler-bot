@@ -3,7 +3,7 @@
 ; Client simply double-clicks AI-Interview-Profiler-Setup-Windows.exe (no admin rights needed).
 
 #define MyAppName "AI Interview Profiler"
-#define MyAppVersion "1.1.0"
+#define MyAppVersion "1.2.0"
 #define MyAppPublisher "AI Interview Profiler"
 #define MyAppExeName "AI-Interview-Profiler.exe"
 

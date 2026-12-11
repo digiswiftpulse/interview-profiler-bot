@@ -37,6 +37,7 @@ echo "4/5 Packaging standalone macOS .app bundle with PyInstaller..."
   --collect-all "pypdf" \
   --collect-all "docx" \
   --collect-all "PIL" \
+  --collect-all "mcp" \
   --hidden-import "uvicorn.logging" \
   --hidden-import "uvicorn.loops" \
   --hidden-import "uvicorn.loops.auto" \
