@@ -34,6 +34,9 @@ echo "4/5 Packaging standalone macOS .app bundle with PyInstaller..."
   --collect-all "googleapiclient" \
   --collect-all "google_auth_oauthlib" \
   --collect-all "google.genai" \
+  --collect-all "pypdf" \
+  --collect-all "docx" \
+  --collect-all "PIL" \
   --hidden-import "uvicorn.logging" \
   --hidden-import "uvicorn.loops" \
   --hidden-import "uvicorn.loops.auto" \

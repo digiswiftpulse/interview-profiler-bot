@@ -1,12 +1,14 @@
 """
 Native Desktop Application Launcher for Windows & macOS.
 
-Starts the local FastAPI + Google Calendar Auto-Join engine in a background thread
-and opens a native desktop window (via pywebview) — falling back to the system browser
-if pywebview is not installed.
+- Starts the local FastAPI + Google Calendar Auto-Join engine in a background thread.
+- Opens a native desktop window via pywebview.
+- On Windows, minimizes to the System Tray when closed so scheduled Google Meet
+  interviews continue to be joined automatically in the background.
 """
 
 import os
+import platform
 import shutil
 import sys
 import threading
@@ -41,7 +43,6 @@ def _configure_bundled_runtime() -> None:
                 os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(candidate)
                 break
 
-        # Seed sample JDs into user's writable data folder on first run
         bundled_jds = meipass / "jds"
         user_jds = Path.home() / ".interview-profiler-bot" / "jds"
         if bundled_jds.exists() and not user_jds.exists():
@@ -63,6 +64,16 @@ def _start_server() -> None:
     )
 
 
+def _create_tray_icon_image():
+    from PIL import Image, ImageDraw
+
+    img = Image.new("RGBA", (64, 64), (15, 23, 42, 255))
+    draw = ImageDraw.Draw(img)
+    draw.ellipse((8, 8, 56, 56), fill=(37, 99, 235, 255))
+    draw.ellipse((22, 22, 42, 42), fill=(255, 255, 255, 255))
+    return img
+
+
 def main() -> None:
     settings.ensure_directories()
 
@@ -75,16 +86,59 @@ def main() -> None:
     try:
         import webview  # type: ignore
 
-        webview.create_window(
+        quitting = {"flag": False}
+        window = webview.create_window(
             title="AI Interview Profiler",
             url=url,
-            width=1220,
-            height=820,
+            width=1260,
+            height=840,
             min_size=(960, 640),
         )
+
+        # System Tray background mode on Windows (macOS keeps Cocoa loop exclusively for pywebview)
+        if platform.system().lower() == "windows":
+            try:
+                import pystray
+
+                def on_open(icon, item):
+                    window.show()
+                    try:
+                        window.restore()
+                    except Exception:
+                        pass
+
+                def on_open_browser(icon, item):
+                    webbrowser.open(url)
+
+                def on_quit(icon, item):
+                    quitting["flag"] = True
+                    icon.stop()
+                    window.destroy()
+
+                tray = pystray.Icon(
+                    "AI Interview Profiler",
+                    _create_tray_icon_image(),
+                    "AI Interview Profiler (Running)",
+                    menu=pystray.Menu(
+                        pystray.MenuItem("Open Dashboard", on_open, default=True),
+                        pystray.MenuItem("Open in Browser", on_open_browser),
+                        pystray.MenuItem("Quit", on_quit),
+                    ),
+                )
+
+                def on_closing():
+                    if quitting["flag"]:
+                        return True
+                    window.hide()
+                    return False
+
+                window.events.closing += on_closing
+                threading.Thread(target=tray.run, daemon=True).start()
+            except Exception:
+                pass
+
         webview.start()
     except ImportError:
-        # Fallback if pywebview isn't installed in dev mode
         webbrowser.open(url)
         print(f"AI Interview Profiler running at {url}. Press Ctrl+C to exit.")
         try:

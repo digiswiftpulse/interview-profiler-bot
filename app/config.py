@@ -40,6 +40,7 @@ class Settings(BaseSettings):
 
     # Bot Identity & Limits
     bot_display_name: str = "AI Interview Note-Taker"
+    bot_background_mode: bool = True
     max_meeting_duration_minutes: int = 90
     join_early_seconds: int = 60
     empty_room_timeout_seconds: int = 45
@@ -133,6 +134,7 @@ class Settings(BaseSettings):
             "gemini_api_key",
             "gemini_model",
             "bot_display_name",
+            "bot_background_mode",
             "max_meeting_duration_minutes",
             "join_early_seconds",
             "empty_room_timeout_seconds",

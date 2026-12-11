@@ -13,6 +13,7 @@ from app.models import (
     CommunicationAssessment,
     JDRequirementEvaluation,
 )
+from app.resume_parser import extract_resume_text
 
 
 def test_extract_meet_url_from_hangout_link():
@@ -89,6 +90,8 @@ def test_render_profile_html_contains_key_sections():
             confidence_score=88,
             language_notes="Clear and structured Urdu/English technical explanation.",
         ),
+        cv_verified_claims=["Confirmed 5 years FastAPI production API experience."],
+        cv_discrepancies=["CV listed Kafka, but candidate had only used Redis queues."],
         red_flags=[],
         suggested_followup_questions=["Describe a zero-downtime DB migration you led."],
     )
@@ -98,3 +101,14 @@ def test_render_profile_html_contains_key_sections():
     assert "Strong Hire" in html
     assert "Database Performance" in html
     assert "Limited Kafka Experience" in html
+    assert "CV / Resume Cross-Check" in html
+    assert "CV listed Kafka" in html
+    assert "Print / Save as PDF" in html
+
+
+def test_extract_resume_text_from_txt(tmp_path):
+    cv = tmp_path / "candidate_cv.txt"
+    cv.write_text("Ali Khan\n5 years Python, FastAPI, PostgreSQL\n", encoding="utf-8")
+    text = extract_resume_text(str(cv))
+    assert "Ali Khan" in text
+    assert "FastAPI" in text

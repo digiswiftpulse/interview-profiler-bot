@@ -48,7 +48,7 @@ class CandidateProfile(BaseModel):
     candidate_name: str
     role_title: str
     overall_fit_score: int = Field(
-        ge=0, le=100, description="Overall JD fit percentage from 0 to 100"
+        ge=0, le=100, description="Overall weighted JD fit percentage from 0 to 100"
     )
     hiring_recommendation: str = Field(
         description="One of: Strong Hire, Hire, Hold / Needs Follow-up, No Hire"
@@ -60,6 +60,14 @@ class CandidateProfile(BaseModel):
     weaknesses_and_gaps: List[CandidateWeakness] = Field(default_factory=list)
     jd_requirements_matrix: List[JDRequirementEvaluation] = Field(default_factory=list)
     communication_assessment: CommunicationAssessment
+    cv_verified_claims: List[str] = Field(
+        default_factory=list,
+        description="Key claims from the candidate's CV/resume that were confirmed during the interview (empty if no CV provided)",
+    )
+    cv_discrepancies: List[str] = Field(
+        default_factory=list,
+        description="Inconsistencies or unverified exaggerations between the CV/resume and interview answers (empty if none or no CV provided)",
+    )
     red_flags: List[str] = Field(default_factory=list)
     suggested_followup_questions: List[str] = Field(default_factory=list)
 
@@ -72,12 +80,16 @@ class InterviewJob(BaseModel):
     meet_url: Optional[str] = None
     jd_name: str
     jd_text: str
+    resume_path: Optional[str] = None
+    resume_text: Optional[str] = None
+    interviewer_notes: Optional[str] = None
     recipients: List[str] = Field(default_factory=list)
     scheduled_start: Optional[datetime] = None
     status: JobStatus = JobStatus.SCHEDULED
     audio_path: Optional[str] = None
     transcript_path: Optional[str] = None
     report_path: Optional[str] = None
+    diagnostic_screenshot_path: Optional[str] = None
     profile: Optional[CandidateProfile] = None
     error_message: Optional[str] = None
     created_at: datetime = Field(default_factory=datetime.utcnow)

@@ -4,8 +4,19 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Candidate Profile: {{ profile.candidate_name }}</title>
+  <style>
+    @media print {
+      .no-print { display: none !important; }
+      body { background: #ffffff !important; }
+    }
+  </style>
 </head>
 <body style="margin:0; padding:0; background-color:#f4f6f9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color:#1e293b;">
+  <div class="no-print" style="max-width:680px; margin:14px auto 0; text-align:right;">
+    <button onclick="window.print()" style="background:#0f172a; color:#ffffff; border:none; border-radius:6px; padding:8px 14px; font-size:13px; font-weight:600; cursor:pointer;">
+      Print / Save as PDF
+    </button>
+  </div>
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f4f6f9; padding:24px 12px;">
     <tr>
       <td align="center">
@@ -154,6 +165,37 @@
               </p>
             </td>
           </tr>
+
+          <!-- CV Cross-Check -->
+          {% if profile.cv_verified_claims or profile.cv_discrepancies %}
+          <tr>
+            <td style="padding:16px 32px 12px 32px;">
+              <h2 style="margin:0 0 10px 0; font-size:16px; color:#0f172a; border-bottom:2px solid #e2e8f0; padding-bottom:6px;">
+                CV / Resume Cross-Check
+              </h2>
+              {% if profile.cv_verified_claims %}
+              <div style="margin-bottom:10px; padding:10px 14px; background:#eff6ff; border-left:4px solid #2563eb; border-radius:6px;">
+                <div style="font-size:13px; font-weight:700; color:#1e3a8a; margin-bottom:4px;">Verified CV Claims</div>
+                <ul style="margin:0; padding-left:18px; font-size:13px; line-height:1.55; color:#1e293b;">
+                  {% for claim in profile.cv_verified_claims %}
+                  <li>{{ claim }}</li>
+                  {% endfor %}
+                </ul>
+              </div>
+              {% endif %}
+              {% if profile.cv_discrepancies %}
+              <div style="padding:10px 14px; background:#fef2f2; border-left:4px solid #dc2626; border-radius:6px;">
+                <div style="font-size:13px; font-weight:700; color:#991b1b; margin-bottom:4px;">CV vs. Interview Discrepancies</div>
+                <ul style="margin:0; padding-left:18px; font-size:13px; line-height:1.55; color:#7f1d1d;">
+                  {% for mismatch in profile.cv_discrepancies %}
+                  <li>{{ mismatch }}</li>
+                  {% endfor %}
+                </ul>
+              </div>
+              {% endif %}
+            </td>
+          </tr>
+          {% endif %}
 
           <!-- Red Flags -->
           {% if profile.red_flags %}

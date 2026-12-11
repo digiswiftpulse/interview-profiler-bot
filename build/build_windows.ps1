@@ -37,6 +37,10 @@ Write-Host "4/5 Packaging standalone Windows Desktop App with PyInstaller..." -F
     --collect-all "googleapiclient" `
     --collect-all "google_auth_oauthlib" `
     --collect-all "google.genai" `
+    --collect-all "pypdf" `
+    --collect-all "docx" `
+    --collect-all "pystray" `
+    --collect-all "PIL" `
     --hidden-import "uvicorn.logging" `
     --hidden-import "uvicorn.loops" `
     --hidden-import "uvicorn.loops.auto" `

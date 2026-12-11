@@ -1,7 +1,7 @@
 import logging
 import time
 from pathlib import Path
-from typing import Tuple
+from typing import Optional, Tuple
 
 from google import genai
 from google.genai import types
@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 def _get_client() -> genai.Client:
     if not settings.gemini_api_key:
         raise RuntimeError(
-            "GEMINI_API_KEY is not set. Add it to your .env file to enable Urdu transcription and profiling."
+            "GEMINI_API_KEY is not set. Add it in Settings & Connections to enable Urdu transcription and profiling."
         )
     return genai.Client(api_key=settings.gemini_api_key)
 
@@ -50,7 +50,6 @@ def transcribe_urdu_interview(audio_path: str, candidate_name: str) -> str:
     uploaded_file = client.files.upload(file=str(path))
 
     try:
-        # Wait for file processing if needed
         while getattr(uploaded_file, "state", None) and str(uploaded_file.state).endswith("PROCESSING"):
             time.sleep(2)
             uploaded_file = client.files.get(name=uploaded_file.name)
@@ -78,7 +77,6 @@ Instructions:
             raise RuntimeError("Gemini returned an empty transcript.")
         return transcript
     finally:
-        # Clean up uploaded audio from Gemini servers for privacy
         try:
             client.files.delete(name=uploaded_file.name)
         except Exception as exc:
@@ -90,12 +88,33 @@ def profile_candidate_against_jd(
     jd_text: str,
     candidate_name: str,
     role_title: str,
+    resume_text: Optional[str] = None,
+    interviewer_notes: Optional[str] = None,
 ) -> CandidateProfile:
     """
-    Evaluates the candidate's interview transcript against the Job Description
-    and returns a structured CandidateProfile with strengths, gaps, and JD fit score.
+    Evaluates the candidate's interview transcript (plus optional CV/resume & interviewer notes)
+    against the Job Description and any custom evaluation rubric weights.
     """
     client = _get_client()
+
+    cv_block = ""
+    if resume_text and resume_text.strip():
+        cv_block = f"""
+--- CANDIDATE CV / RESUME ---
+{resume_text.strip()}
+
+IMPORTANT CV CROSS-CHECK INSTRUCTIONS:
+- Compare the candidate's CV claims against what they actually demonstrated in the interview.
+- Populate `cv_verified_claims` with concrete CV skills/projects the candidate backed up with real depth.
+- Populate `cv_discrepancies` with any mismatch, exaggeration, or gap between the CV and their interview answers.
+"""
+
+    notes_block = ""
+    if interviewer_notes and interviewer_notes.strip():
+        notes_block = f"""
+--- INTERVIEWER NOTES ---
+{interviewer_notes.strip()}
+"""
 
     prompt = f"""You are a senior technical recruiter and hiring committee evaluator.
 Your task is to objectively evaluate a candidate's job interview (conducted in Urdu/English) against the provided Job Description (JD).
@@ -105,25 +124,27 @@ Write all report fields in **{settings.report_language}**. When quoting the cand
 Candidate Name: {candidate_name}
 Role Title: {role_title}
 
---- JOB DESCRIPTION (JD) ---
+--- JOB DESCRIPTION (JD) & RUBRIC ---
 {jd_text}
-
+{cv_block}
+{notes_block}
 --- INTERVIEW TRANSCRIPT ---
 {transcript}
 
 --- EVALUATION GUIDELINES ---
 1. **Be strictly evidence-based**: Only credit skills or experience the candidate actually demonstrated or explained with concrete detail. Do NOT hallucinate or assume unstated skills.
-2. **Overall Fit Score (0-100)**:
+2. **Respect Custom Rubric Weights**: If the JD specifies an `Evaluation Weights` or rubric section (e.g., Technical 40%, Problem Solving 30%, Communication 20%, Culture 10%), calculate `overall_fit_score` strictly following those weights.
+3. **Overall Fit Score (0-100)**:
    - 85-100: Strong Hire (exceeds or clearly meets almost all must-have JD requirements with real depth)
    - 70-84: Hire (meets core must-haves, minor trainable gaps)
    - 50-69: Hold / Needs Follow-up (mixed signals or key areas not sufficiently verified)
    - 0-49: No Hire (missing critical must-have requirements or major red flags)
-3. **Strengths**: List 3-6 specific strengths with direct evidence quotes from the interview.
-4. **Weaknesses & Gaps**: List concrete gaps relative to the JD with severity (Low, Medium, High).
-5. **JD Requirements Matrix**: Break down the key requirements from the JD and rate each as `Met`, `Partial`, `Not Met`, or `Not Assessed`, with a 0-100 score and specific notes.
-6. **Communication Assessment**: Evaluate clarity, confidence, and structured thinking (accounting naturally for Urdu/English code-switching without penalizing speaking Urdu).
-7. **Red Flags**: Mention any inconsistencies, vague/rehearsed answers lacking depth, attitude concerns, or leave empty if none.
-8. **Suggested Follow-up Questions**: Provide 3-5 targeted questions for the next interview round to probe unassessed or weak areas.
+4. **Strengths**: List 3-6 specific strengths with direct evidence quotes from the interview.
+5. **Weaknesses & Gaps**: List concrete gaps relative to the JD with severity (Low, Medium, High).
+6. **JD Requirements Matrix**: Break down the key requirements from the JD and rate each as `Met`, `Partial`, `Not Met`, or `Not Assessed`, with a 0-100 score and specific notes.
+7. **Communication Assessment**: Evaluate clarity, confidence, and structured thinking (accounting naturally for Urdu/English code-switching without penalizing speaking Urdu).
+8. **Red Flags**: Mention any inconsistencies, vague/rehearsed answers lacking depth, attitude concerns, or leave empty if none.
+9. **Suggested Follow-up Questions**: Provide 3-5 targeted questions for the next interview round to probe unassessed or weak areas.
 """
 
     response = client.models.generate_content(
@@ -150,6 +171,8 @@ def transcribe_and_profile(
     jd_text: str,
     candidate_name: str,
     role_title: str,
+    resume_text: Optional[str] = None,
+    interviewer_notes: Optional[str] = None,
 ) -> Tuple[str, CandidateProfile]:
     transcript = transcribe_urdu_interview(audio_path, candidate_name)
     profile = profile_candidate_against_jd(
@@ -157,5 +180,7 @@ def transcribe_and_profile(
         jd_text=jd_text,
         candidate_name=candidate_name,
         role_title=role_title,
+        resume_text=resume_text,
+        interviewer_notes=interviewer_notes,
     )
     return transcript, profile

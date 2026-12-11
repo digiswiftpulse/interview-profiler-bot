@@ -131,7 +131,18 @@ class MeetRecorderBot:
         self.job_id = job_id
         self.meet_url = meet_url
         self.output_path = str(Path(settings.recordings_dir) / f"{self.job_id}.webm")
+        self.diagnostic_screenshot_path: Optional[str] = None
         self._chunk_count = 0
+
+    async def _save_diagnostic_screenshot(self, page: Page) -> None:
+        try:
+            Path(settings.reports_dir).mkdir(parents=True, exist_ok=True)
+            shot_path = Path(settings.reports_dir) / f"{self.job_id}_join_error.png"
+            await page.screenshot(path=str(shot_path), full_page=False)
+            self.diagnostic_screenshot_path = str(shot_path)
+            logger.info("[%s] Saved diagnostic screenshot -> %s", self.job_id, shot_path)
+        except Exception as exc:
+            logger.warning("[%s] Could not save diagnostic screenshot: %s", self.job_id, exc)
 
     async def _dismiss_prejoin_prompts(self, page: Page) -> None:
         for label in ("Got it", "Continue without microphone and camera", "Dismiss"):
@@ -240,16 +251,20 @@ class MeetRecorderBot:
             self._chunk_count += 1
 
         async with async_playwright() as p:
+            launch_args = [
+                "--disable-blink-features=AutomationControlled",
+                "--use-fake-ui-for-media-stream",
+                "--use-fake-device-for-media-stream",
+                "--autoplay-policy=no-user-gesture-required",
+                "--mute-audio",  # Keeps client's PC speakers silent while Web Audio API captures audio
+                "--window-size=1200,720",
+            ]
+            if settings.bot_background_mode:
+                launch_args.append("--window-position=-2400,-2400")
+
             browser = await p.chromium.launch(
-                headless=False,  # Visible/minimized Chromium avoids Meet headless blocks
-                args=[
-                    "--disable-blink-features=AutomationControlled",
-                    "--use-fake-ui-for-media-stream",
-                    "--use-fake-device-for-media-stream",
-                    "--autoplay-policy=no-user-gesture-required",
-                    "--mute-audio",  # Does NOT affect Web Audio API capture, keeps client's PC speakers silent!
-                    "--window-size=1200,720",
-                ],
+                headless=False,
+                args=launch_args,
             )
             context_kwargs = {
                 "viewport": {"width": 1200, "height": 720},
@@ -268,15 +283,21 @@ class MeetRecorderBot:
                 await page.goto(self.meet_url, wait_until="domcontentloaded", timeout=45000)
                 await asyncio.sleep(4)
 
-                await self._dismiss_prejoin_prompts(page)
-                await self._mute_mic_and_camera(page)
-                await self._fill_guest_name_if_needed(page)
+                joined_click = False
+                for attempt in range(3):
+                    await self._dismiss_prejoin_prompts(page)
+                    await self._mute_mic_and_camera(page)
+                    await self._fill_guest_name_if_needed(page)
+                    joined_click = await self._click_join_button(page)
+                    if joined_click:
+                        break
+                    await asyncio.sleep(2)
 
-                joined_click = await self._click_join_button(page)
                 if not joined_click:
+                    await self._save_diagnostic_screenshot(page)
                     raise RuntimeError(
                         "Could not find 'Join now' or 'Ask to join' button. "
-                        "If your organization blocks guest access, click 'Sign in to Google Meet' in Settings."
+                        "View the diagnostic screenshot, or sign in via Settings if your org blocks guests."
                     )
 
                 # Wait up to 10 minutes to be admitted from the waiting room
@@ -286,10 +307,12 @@ class MeetRecorderBot:
                         admitted = True
                         break
                     if await self._has_meeting_ended(page):
+                        await self._save_diagnostic_screenshot(page)
                         raise RuntimeError("Meeting ended or admission was denied before joining.")
                     await asyncio.sleep(5)
 
                 if not admitted:
+                    await self._save_diagnostic_screenshot(page)
                     raise RuntimeError("Timed out waiting to be admitted into Google Meet.")
 
                 logger.info("[%s] Admitted into meeting. Starting in-browser WebRTC audio recording.", self.job_id)

@@ -1,8 +1,8 @@
 import asyncio
+import csv
+import io
 import logging
 import shutil
-import subprocess
-import sys
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -10,16 +10,29 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
+from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
 from app.calendar_sync import fetch_upcoming_interview_jobs
 from app.config import get_templates_dir, settings
 from app.emailer import send_candidate_report_email
-from app.models import CandidateProfile, CandidateStrength, CommunicationAssessment, InterviewJob, JDRequirementEvaluation, JobStatus
-from app.pipeline import process_audio_and_email, run_meet_bot_job
+from app.models import (
+    CandidateProfile,
+    CandidateStrength,
+    CommunicationAssessment,
+    InterviewJob,
+    JDRequirementEvaluation,
+    JobStatus,
+)
+from app.pipeline import (
+    process_audio_and_email,
+    resend_job_email,
+    retry_job_profiling,
+    run_meet_bot_job,
+)
+from app.resume_parser import extract_resume_text
 from app.storage import storage
 
 logging.basicConfig(
@@ -71,10 +84,22 @@ async def poll_calendar_task() -> None:
         logger.warning("Calendar sync poll error: %s", exc)
 
 
+def _save_optional_resume(job_id: str, resume_file: Optional[UploadFile]) -> tuple[Optional[str], Optional[str]]:
+    if not resume_file or not resume_file.filename:
+        return None, None
+    resumes_dir = Path(settings.data_dir) / "resumes"
+    resumes_dir.mkdir(parents=True, exist_ok=True)
+    suffix = Path(resume_file.filename).suffix or ".pdf"
+    dest = resumes_dir / f"{job_id}_cv{suffix}"
+    with dest.open("wb") as out:
+        shutil.copyfileobj(resume_file.file, out)
+    extracted = extract_resume_text(str(dest))
+    return str(dest), extracted or None
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     settings.ensure_directories()
-    # Re-arm any pending scheduled jobs from SQLite on startup
     for job in storage.list_jobs(limit=100):
         if job.status == JobStatus.SCHEDULED and job.meet_url and job.scheduled_start:
             _schedule_meet_job(job)
@@ -99,6 +124,7 @@ class SettingsPayload(BaseModel):
     gemini_api_key: Optional[str] = None
     gemini_model: Optional[str] = None
     bot_display_name: Optional[str] = None
+    bot_background_mode: Optional[bool] = None
     max_meeting_duration_minutes: Optional[int] = None
     join_early_seconds: Optional[int] = None
     empty_room_timeout_seconds: Optional[int] = None
@@ -119,8 +145,13 @@ class SettingsPayload(BaseModel):
 
 @app.get("/", response_class=HTMLResponse)
 async def dashboard(request: Request):
-    jobs = storage.list_jobs(limit=50)
+    jobs = storage.list_jobs(limit=100)
     jds = storage.list_jds()
+    leaderboard = sorted(
+        [j for j in jobs if j.profile is not None],
+        key=lambda j: j.profile.overall_fit_score if j.profile else 0,
+        reverse=True,
+    )
     calendar_connected = Path(settings.google_token_file).exists()
     calendar_creds_uploaded = Path(settings.google_credentials_file).exists()
     meet_signed_in = Path(settings.meet_storage_state_file).exists()
@@ -129,6 +160,7 @@ async def dashboard(request: Request):
         name="dashboard.html",
         context={
             "jobs": jobs,
+            "leaderboard": leaderboard,
             "jds": jds,
             "settings": settings,
             "calendar_connected": calendar_connected,
@@ -162,19 +194,27 @@ async def join_meet_now(
     meet_url: str = Form(...),
     jd_name: str = Form(...),
     recipients: str = Form(""),
+    interviewer_notes: str = Form(""),
+    resume_file: Optional[UploadFile] = File(None),
 ):
     jd_text = storage.get_jd(jd_name)
     if not jd_text:
         raise HTTPException(status_code=400, detail=f"JD '{jd_name}' not found.")
 
+    job_id = f"job_{uuid.uuid4().hex[:10]}"
+    resume_path, resume_text = _save_optional_resume(job_id, resume_file)
+
     recipient_list = [r.strip() for r in recipients.split(",") if r.strip()] or settings.default_email_recipients
     job = InterviewJob(
-        id=f"job_{uuid.uuid4().hex[:10]}",
+        id=job_id,
         title=role_title,
         candidate_name=candidate_name,
         meet_url=meet_url.strip(),
         jd_name=jd_name,
         jd_text=jd_text,
+        resume_path=resume_path,
+        resume_text=resume_text,
+        interviewer_notes=interviewer_notes.strip() or None,
         recipients=recipient_list,
         scheduled_start=datetime.now(timezone.utc),
         status=JobStatus.JOINING,
@@ -191,7 +231,9 @@ async def upload_audio_interview(
     role_title: str = Form(...),
     jd_name: str = Form(...),
     recipients: str = Form(""),
+    interviewer_notes: str = Form(""),
     audio_file: UploadFile = File(...),
+    resume_file: Optional[UploadFile] = File(None),
 ):
     jd_text = storage.get_jd(jd_name)
     if not jd_text:
@@ -205,6 +247,7 @@ async def upload_audio_interview(
     with dest_path.open("wb") as out:
         shutil.copyfileobj(audio_file.file, out)
 
+    resume_path, resume_text = _save_optional_resume(job_id, resume_file)
     recipient_list = [r.strip() for r in recipients.split(",") if r.strip()] or settings.default_email_recipients
     job = InterviewJob(
         id=job_id,
@@ -212,6 +255,9 @@ async def upload_audio_interview(
         candidate_name=candidate_name,
         jd_name=jd_name,
         jd_text=jd_text,
+        resume_path=resume_path,
+        resume_text=resume_text,
+        interviewer_notes=interviewer_notes.strip() or None,
         recipients=recipient_list,
         audio_path=str(dest_path),
         status=JobStatus.TRANSCRIBING,
@@ -221,9 +267,93 @@ async def upload_audio_interview(
     return {"status": "processing", "job_id": job.id}
 
 
+@app.post("/api/jobs/{job_id}/retry")
+async def retry_job_endpoint(job_id: str, background_tasks: BackgroundTasks):
+    job = storage.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    if not job.audio_path or not Path(job.audio_path).exists():
+        raise HTTPException(status_code=400, detail="No saved audio recording available to retry.")
+    background_tasks.add_task(retry_job_profiling, job_id)
+    return {"status": "retrying", "job_id": job_id}
+
+
+@app.post("/api/jobs/{job_id}/resend-email")
+async def resend_email_endpoint(job_id: str):
+    try:
+        sent = await resend_job_email(job_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not sent:
+        raise HTTPException(
+            status_code=400,
+            detail="SMTP credentials or recipients are not configured.",
+        )
+    return {"status": "sent", "job_id": job_id}
+
+
 @app.get("/api/jobs")
 async def list_jobs_api():
-    return [j.model_dump() for j in storage.list_jobs(limit=50)]
+    return [j.model_dump() for j in storage.list_jobs(limit=100)]
+
+
+@app.get("/api/export/csv")
+async def export_candidates_csv(jd_name: Optional[str] = Query(None)):
+    jobs = storage.list_jobs(limit=500)
+    profiled = [
+        j
+        for j in jobs
+        if j.profile is not None and (not jd_name or j.jd_name == jd_name)
+    ]
+    profiled.sort(key=lambda j: j.profile.overall_fit_score if j.profile else 0, reverse=True)
+
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(
+        [
+            "Candidate Name",
+            "Role Title",
+            "JD Name",
+            "Overall JD Fit (%)",
+            "Hiring Recommendation",
+            "Clarity Score (%)",
+            "Confidence Score (%)",
+            "Top Strengths",
+            "Key Gaps",
+            "CV Discrepancies",
+            "Red Flags",
+            "Executive Summary",
+            "Interview Date (UTC)",
+        ]
+    )
+    for job in profiled:
+        p = job.profile
+        assert p is not None
+        writer.writerow(
+            [
+                p.candidate_name,
+                p.role_title,
+                job.jd_name,
+                p.overall_fit_score,
+                p.hiring_recommendation,
+                p.communication_assessment.clarity_score,
+                p.communication_assessment.confidence_score,
+                " | ".join(s.title for s in p.strengths),
+                " | ".join(f"{g.title} ({g.severity})" for g in p.weaknesses_and_gaps),
+                " | ".join(p.cv_discrepancies),
+                " | ".join(p.red_flags),
+                p.executive_summary,
+                job.created_at.strftime("%Y-%m-%d %H:%M"),
+            ]
+        )
+
+    csv_bytes = output.getvalue().encode("utf-8-sig")  # UTF-8 BOM for clean Excel opening
+    filename = f"candidates_{jd_name or 'all'}.csv"
+    return Response(
+        content=csv_bytes,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @app.get("/reports/{job_id}", response_class=HTMLResponse)
@@ -242,10 +372,21 @@ async def view_transcript(job_id: str):
     return PlainTextResponse(Path(job.transcript_path).read_text(encoding="utf-8"))
 
 
+@app.get("/diagnostics/{job_id}")
+async def view_diagnostic_screenshot(job_id: str):
+    job = storage.get_job(job_id)
+    if (
+        not job
+        or not job.diagnostic_screenshot_path
+        or not Path(job.diagnostic_screenshot_path).exists()
+    ):
+        raise HTTPException(status_code=404, detail="No diagnostic screenshot available.")
+    return FileResponse(job.diagnostic_screenshot_path, media_type="image/png")
+
+
 @app.post("/api/settings")
 async def update_settings_api(payload: SettingsPayload):
     updates: Dict[str, Any] = payload.model_dump(exclude_none=True)
-    # Don't overwrite secrets with empty mask strings
     for secret_key in ("gemini_api_key", "smtp_password"):
         if updates.get(secret_key) == "":
             updates.pop(secret_key, None)
@@ -307,7 +448,6 @@ async def trigger_meet_login(background_tasks: BackgroundTasks):
             context = await browser.new_context()
             page = await context.new_page()
             await page.goto("https://meet.google.com/")
-            # Wait up to 3 minutes for user to sign in and reach meet.google.com home
             for _ in range(90):
                 await asyncio.sleep(2)
                 if "meet.google.com" in page.url and "accounts.google.com" not in page.url:
@@ -354,6 +494,8 @@ async def send_test_email():
             confidence_score=85,
             language_notes="Clear bilingual Urdu/English technical communication.",
         ),
+        cv_verified_claims=["Confirmed 5 years of production Python & PostgreSQL experience."],
+        cv_discrepancies=[],
         red_flags=[],
         suggested_followup_questions=["Walk through a production outage you resolved."],
     )
