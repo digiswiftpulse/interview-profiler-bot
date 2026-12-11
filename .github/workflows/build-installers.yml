@@ -3,8 +3,6 @@ name: Build Self-Contained Windows & macOS Installers
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
     tags:
       - "v*"
 
@@ -33,7 +31,7 @@ jobs:
           path: releases/AI-Interview-Profiler-Windows.zip
 
   build-macos:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
