@@ -33,9 +33,13 @@ def _configure_bundled_runtime() -> None:
 
     if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
         meipass = Path(getattr(sys, "_MEIPASS"))
-        bundled_browsers = meipass / "playwright-browsers"
-        if bundled_browsers.exists():
-            os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(bundled_browsers)
+        mac_resources_browsers = (
+            Path(sys.executable).resolve().parent.parent / "Resources" / "playwright-browsers"
+        )
+        for candidate in (mac_resources_browsers, meipass / "playwright-browsers"):
+            if candidate.exists():
+                os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(candidate)
+                break
 
         # Seed sample JDs into user's writable data folder on first run
         bundled_jds = meipass / "jds"

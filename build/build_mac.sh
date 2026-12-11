@@ -27,7 +27,6 @@ echo "4/5 Packaging standalone macOS .app bundle with PyInstaller..."
   --osx-bundle-identifier "com.interviewprofiler.desktop" \
   --add-data "app/templates:app/templates" \
   --add-data "jds:jds" \
-  --add-data "playwright-browsers:playwright-browsers" \
   --collect-all "playwright" \
   --collect-all "webview" \
   --collect-all "certifi" \
@@ -44,6 +43,10 @@ echo "4/5 Packaging standalone macOS .app bundle with PyInstaller..."
   --hidden-import "uvicorn.lifespan" \
   --hidden-import "uvicorn.lifespan.on" \
   desktop.py
+
+echo "Copying Playwright Chromium bundle into macOS .app Resources (preserving Chrome.app signatures)..."
+mkdir -p "dist/AI-Interview-Profiler.app/Contents/Resources"
+cp -R "playwright-browsers" "dist/AI-Interview-Profiler.app/Contents/Resources/playwright-browsers"
 
 echo "5/5 Creating drag-to-Applications macOS DMG installer..."
 DMG_STAGING="dist/dmg_staging"
