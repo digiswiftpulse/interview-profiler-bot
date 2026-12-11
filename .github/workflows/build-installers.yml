@@ -1,0 +1,46 @@
+name: Build Self-Contained Windows & macOS Installers
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build Self-Contained Windows Setup Installer (.exe)
+        shell: pwsh
+        run: |
+          .\build\build_windows.ps1
+          New-Item -ItemType Directory -Force -Path releases\win_pkg | Out-Null
+          Copy-Item dist\installer\AI-Interview-Profiler-Setup-Windows.exe releases\win_pkg\
+          Copy-Item build\README_WINDOWS.txt releases\win_pkg\
+          Compress-Archive -Path releases\win_pkg\* -DestinationPath releases\AI-Interview-Profiler-Windows.zip -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AI-Interview-Profiler-Windows
+          path: releases/AI-Interview-Profiler-Windows.zip
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build Fully Offline Pre-Compiled macOS Installer (.dmg + README ZIP)
+        run: |
+          chmod +x build/build_mac.sh
+          ./build/build_mac.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AI-Interview-Profiler-macOS
+          path: releases/AI-Interview-Profiler-macOS.zip
